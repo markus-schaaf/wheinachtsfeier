@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Clip des Jahres · Abstimmung</title>
+  <meta name="robots" content="noindex">
+  <style>
+    :root { --blau: #0b3d91; --blau-dunkel: #06204f; --blau-hell: #2a6fd6; --gold: #f5c542; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; min-height: 100vh; font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+      background: radial-gradient(ellipse at top, var(--blau-hell), var(--blau) 50%, var(--blau-dunkel)); color: #fff; }
+    header { text-align: center; padding: 1.2rem 1rem .4rem; border-bottom: 2px solid rgba(255,255,255,.5); }
+    header .verein { font-size: .9rem; opacity: .8; letter-spacing: .05em; text-transform: uppercase; }
+    header h1 { margin: .2rem 0 .4rem; font-size: 1.7rem; }
+    main { padding: 1rem; max-width: 520px; margin: 0 auto; }
+    .info { text-align: center; opacity: .9; margin: .4rem 0 1rem; font-size: 1.05rem; }
+    .clip { display: flex; align-items: center; gap: .9rem; width: 100%; margin: .55rem 0; padding: 1rem 1.1rem;
+      border-radius: 14px; border: 2px solid rgba(255,255,255,.45); background: rgba(255,255,255,.1);
+      color: #fff; font-size: 1.2rem; font-weight: 700; text-align: left; cursor: pointer; }
+    .clip .nr { flex: 0 0 2.4rem; height: 2.4rem; border-radius: 50%; background: #fff; color: var(--blau);
+      display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 1.2rem; }
+    .clip.gewaehlt { background: #fff; color: var(--blau); border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold); }
+    .clip.gewaehlt .nr { background: var(--gold); color: var(--blau-dunkel); }
+    .clip:disabled { opacity: .6; }
+    .warten { text-align: center; padding: 3rem 1rem; font-size: 1.3rem; }
+    .warten .gross { font-size: 4rem; margin-bottom: .5rem; }
+    .status { text-align: center; min-height: 1.5em; margin-top: .8rem; font-weight: 700; }
+    .fehler { color: #ffb4b4; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="verein">SV Fortuna Ulmen · Weihnachtsfeier</div>
+    <h1 id="titel">Clip des Jahres</h1>
+  </header>
+  <main id="inhalt"><div class="warten"><div class="gross">⏳</div>Verbinde …</div></main>
+
+  <script>
+    "use strict";
+    const DB = "https://weihnachtsfeier-840cb-default-rtdb.europe-west1.firebasedatabase.app";
+    const inhalt = document.getElementById("inhalt");
+    const titel = document.getElementById("titel");
+
+    // Eine zufällige ID pro Handy, damit jedes Handy genau eine Stimme pro Kategorie hat
+    let geraet = localStorage.getItem("wf-geraet");
+    if (!geraet) { geraet = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem("wf-geraet", geraet); }
+
+    let aktiv = null;       // aktuelle Abstimmung aus der Datenbank
+    let meineWahl = null;   // Index des gewählten Clips
+    let schluessel = "";    // erkennt Wechsel der Abstimmung
+
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+    function warten(symbol, text) {
+      inhalt.replaceChildren();
+      const w = el("div", "warten");
+      w.append(el("div", "gross", symbol), el("div", null, text));
+      inhalt.append(w);
+    }
+
+    function zeichne(status, fehler) {
+      if (!aktiv || !Array.isArray(aktiv.clips)) { titel.textContent = "Clip des Jahres"; warten("⚽", "Gleich geht's los! Die nächste Abstimmung startet in Kürze."); return; }
+      titel.textContent = aktiv.titel || "Clip des Jahres";
+      if (!aktiv.offen) {
+        warten("🏆", meineWahl != null ? "Abstimmung beendet. Du hast für „" + aktiv.clips[meineWahl] + "“ gestimmt." : "Diese Abstimmung ist beendet.");
+        return;
+      }
+      inhalt.replaceChildren();
+      inhalt.append(el("div", "info", meineWahl == null ? "Tippe auf deinen Favoriten:" : "Deine Stimme ist gezählt. Du kannst sie noch ändern."));
+      aktiv.clips.forEach((name, i) => {
+        const b = el("button", "clip" + (meineWahl === i ? " gewaehlt" : ""));
+        b.append(el("span", "nr", String(i + 1)), el("span", null, name));
+        b.addEventListener("click", () => abstimmen(i));
+        inhalt.append(b);
+      });
+      inhalt.append(el("div", "status" + (fehler ? " fehler" : ""), status || ""));
+    }
+
+    async function abstimmen(i) {
+      if (!aktiv || !aktiv.offen) return;
+      const vorher = meineWahl;
+      meineWahl = i; zeichne("Wird gesendet …");
+      try {
+        const r = await fetch(DB + "/stimmen/" + encodeURIComponent(aktiv.runde) + "/" + geraet + ".json", { method: "PUT", body: JSON.stringify(i) });
+        if (!r.ok) throw new Error(r.status);
+        localStorage.setItem("wf-wahl-" + schluessel, String(i));
+        zeichne("✅ Danke für deine Stimme!");
+      } catch (e) {
+        meineWahl = vorher; zeichne("Senden fehlgeschlagen, bitte nochmal tippen.", true);
+      }
+    }
+
+    async function lade() {
+      try {
+        const r = await fetch(DB + "/aktiv.json", { cache: "no-store" });
+        const neu = await r.json();
+        const k = neu ? String(neu.runde) + "-" + (neu.start || "") : "";
+        const geaendert = JSON.stringify(neu) !== JSON.stringify(aktiv);
+        aktiv = neu;
+        if (k !== schluessel) {
+          schluessel = k;
+          const g = localStorage.getItem("wf-wahl-" + k);
+          meineWahl = g != null ? +g : null;
+        }
+        if (geaendert) zeichne();
+      } catch (e) {
+        if (!aktiv) warten("📶", "Keine Verbindung. Bitte prüfe dein Internet, es geht automatisch weiter.");
+      }
+    }
+    lade();
+    setInterval(lade, 2000);
+  </script>
+</body>
+</html>
